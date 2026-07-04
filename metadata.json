@@ -1,0 +1,8 @@
+{
+  "name": "DevConnect",
+  "description": "A professional social portfolio platform for software engineers to showcase architectures, search by tech stack, build networks, and securely chat with peers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

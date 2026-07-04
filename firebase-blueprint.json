@@ -1,0 +1,139 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile containing engineering skills, details, and social links",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string", "description": "Unique handle for the software engineer" },
+        "displayName": { "type": "string", "description": "Full display name" },
+        "email": { "type": "string", "description": "User contact email" },
+        "bio": { "type": "string", "description": "A short self-intro or elevator pitch" },
+        "headline": { "type": "string", "description": "Professional title (e.g., Senior Full Stack Engineer)" },
+        "techStack": { "type": "array", "description": "Array of technologies they work with" },
+        "avatarUrl": { "type": "string", "description": "Profile picture URL" },
+        "githubUrl": { "type": "string", "description": "GitHub profile link" },
+        "linkedinUrl": { "type": "string", "description": "LinkedIn profile link" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Timestamp when account was created" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Timestamp when profile was last updated" }
+      },
+      "required": ["username", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "A portfolio project showcase with details and repo links",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "UID of the creator" },
+        "ownerName": { "type": "string", "description": "Creator's display name" },
+        "ownerHeadline": { "type": "string", "description": "Creator's headline" },
+        "ownerAvatar": { "type": "string", "description": "Creator's profile pic" },
+        "title": { "type": "string", "description": "Project name" },
+        "description": { "type": "string", "description": "Project overview, key features" },
+        "techStack": { "type": "array", "description": "Technologies used in this project" },
+        "githubUrl": { "type": "string", "description": "Repository URL" },
+        "liveUrl": { "type": "string", "description": "Live preview/demo URL" },
+        "likesCount": { "type": "integer", "description": "Total likes count" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Timestamp when project was shared" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Timestamp when project was updated" }
+      },
+      "required": ["ownerId", "ownerName", "title", "description", "techStack", "likesCount", "createdAt", "updatedAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "A standard feed update/thought posted by a user",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "UID of the author" },
+        "authorName": { "type": "string", "description": "Author's display name" },
+        "authorHeadline": { "type": "string", "description": "Author's headline" },
+        "authorAvatar": { "type": "string", "description": "Author's profile pic" },
+        "content": { "type": "string", "description": "Thought body content" },
+        "likesCount": { "type": "integer", "description": "Total likes" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["authorId", "authorName", "content", "likesCount", "createdAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "Conversation container between two peers",
+      "type": "object",
+      "properties": {
+        "participants": { "type": "array", "description": "UIDs of the two peers involved" },
+        "lastMessage": { "type": "string", "description": "Snippet of the last message sent" },
+        "lastMessageSenderId": { "type": "string", "description": "UID of the sender of last message" },
+        "lastMessageAt": { "type": "string", "format": "date-time", "description": "Timestamp of the last message" }
+      },
+      "required": ["participants", "lastMessage", "lastMessageSenderId", "lastMessageAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "A single direct message within a chat conversation",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "description": "UID of the message sender" },
+        "receiverId": { "type": "string", "description": "UID of the message receiver" },
+        "content": { "type": "string", "description": "Message text body" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Timestamp when message was sent" }
+      },
+      "required": ["senderId", "receiverId", "content", "createdAt"]
+    },
+    "Connection": {
+      "title": "Connection",
+      "description": "A peer-to-peer professional connection request/state",
+      "type": "object",
+      "properties": {
+        "userIds": { "type": "array", "description": "List of the two UIDs" },
+        "status": { "type": "string", "description": "'pending' or 'connected'" },
+        "senderId": { "type": "string", "description": "UID of the person sending connection request" },
+        "receiverId": { "type": "string", "description": "UID of the recipient" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp" }
+      },
+      "required": ["userIds", "status", "senderId", "receiverId", "createdAt", "updatedAt"]
+    },
+    "Like": {
+      "title": "Like",
+      "description": "Tracking interaction for a post or project by user ID",
+      "type": "object",
+      "properties": {
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["createdAt"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": "User",
+      "description": "Engineer profile data indexed by UID"
+    },
+    "projects/{projectId}": {
+      "schema": "Project",
+      "description": "Portfolio projects posted by software engineers"
+    },
+    "projects/{projectId}/likes/{userId}": {
+      "schema": "Like",
+      "description": "User likes for specific projects to enforce atomic constraints"
+    },
+    "posts/{postId}": {
+      "schema": "Post",
+      "description": "Social updates and thoughts"
+    },
+    "posts/{postId}/likes/{userId}": {
+      "schema": "Like",
+      "description": "User likes for specific posts to enforce atomic constraints"
+    },
+    "chats/{chatId}": {
+      "schema": "Chat",
+      "description": "Private chat rooms indexed by sorted UID pairs"
+    },
+    "chats/{chatId}/messages/{messageId}": {
+      "schema": "Message",
+      "description": "Individual messages inside a direct chat room"
+    },
+    "connections/{connectionId}": {
+      "schema": "Connection",
+      "description": "Peer-to-peer engineer professional connections"
+    }
+  }
+}

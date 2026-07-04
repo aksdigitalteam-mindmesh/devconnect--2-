@@ -1,0 +1,176 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- REUSABLE SECURITY PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP) ---
+
+    function isValidUser(data) {
+      return data.username is string && data.username.size() >= 3 && data.username.size() <= 30 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.email == request.auth.token.email &&
+             (!data.keys().hasAny(['bio']) || (data.bio is string && data.bio.size() <= 500)) &&
+             (!data.keys().hasAny(['headline']) || (data.headline is string && data.headline.size() <= 100)) &&
+             (!data.keys().hasAny(['avatarUrl']) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+             (!data.keys().hasAny(['githubUrl']) || (data.githubUrl is string && data.githubUrl.size() <= 500)) &&
+             (!data.keys().hasAny(['linkedinUrl']) || (data.linkedinUrl is string && data.linkedinUrl.size() <= 500)) &&
+             (!data.keys().hasAny(['techStack']) || (data.techStack is list && data.techStack.size() <= 20));
+    }
+
+    function isValidProject(data) {
+      return data.ownerId == request.auth.uid &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 150 &&
+             data.description is string && data.description.size() >= 10 && data.description.size() <= 2000 &&
+             data.techStack is list && data.techStack.size() <= 15 &&
+             (!data.keys().hasAny(['githubUrl']) || (data.githubUrl is string && data.githubUrl.size() <= 500)) &&
+             (!data.keys().hasAny(['liveUrl']) || (data.liveUrl is string && data.liveUrl.size() <= 500)) &&
+             (!data.keys().hasAny(['ownerHeadline']) || (data.ownerHeadline is string && data.ownerHeadline.size() <= 100)) &&
+             (!data.keys().hasAny(['ownerAvatar']) || (data.ownerAvatar is string && data.ownerAvatar.size() <= 500)) &&
+             data.likesCount is int && data.likesCount >= 0;
+    }
+
+    function isValidPost(data) {
+      return data.authorId == request.auth.uid &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 1000 &&
+             (!data.keys().hasAny(['authorHeadline']) || (data.authorHeadline is string && data.authorHeadline.size() <= 100)) &&
+             (!data.keys().hasAny(['authorAvatar']) || (data.authorAvatar is string && data.authorAvatar.size() <= 500)) &&
+             data.likesCount is int && data.likesCount >= 0;
+    }
+
+    function isValidChat(data) {
+      return data.participants is list && data.participants.size() == 2 &&
+             request.auth.uid in data.participants &&
+             data.lastMessage is string && data.lastMessage.size() <= 500 &&
+             data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128;
+    }
+
+    function isValidMessage(data) {
+      return data.senderId == request.auth.uid &&
+             data.receiverId is string && data.receiverId.size() <= 128 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 1000;
+    }
+
+    function isValidConnection(data) {
+      return data.userIds is list && data.userIds.size() == 2 &&
+             request.auth.uid in data.userIds &&
+             data.status in ['pending', 'connected'] &&
+             data.senderId is string && data.senderId.size() <= 128 &&
+             data.receiverId is string && data.receiverId.size() <= 128;
+    }
+
+    // --- CORES MATCH ENTITIES ---
+
+    // 0. Test Connection
+    match /test/connection {
+      allow read: if true;
+    }
+
+    // 1. Users
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isEmailVerified() && userId == request.auth.uid && isValidUser(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isEmailVerified() && userId == request.auth.uid && isValidUser(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 2. Projects
+    match /projects/{projectId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isEmailVerified() && isValidId(projectId) && isValidProject(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isEmailVerified() && isValidId(projectId) && (
+        // Action A: Edit Project (Only Owner)
+        (incoming().ownerId == request.auth.uid && isValidProject(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && incoming().likesCount == existing().likesCount) ||
+        // Action B: Atomically Like or Unlike Project (Checked via existsAfter)
+        (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount']) && (
+          (incoming().likesCount == existing().likesCount + 1 && existsAfter(/databases/$(database)/documents/projects/$(projectId)/likes/$(request.auth.uid))) ||
+          (incoming().likesCount == existing().likesCount - 1 && !existsAfter(/databases/$(database)/documents/projects/$(projectId)/likes/$(request.auth.uid)))
+        ))
+      );
+      allow delete: if isSignedIn() && isEmailVerified() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 2.1 Project Likes (Subcollection)
+    match /projects/{projectId}/likes/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isEmailVerified() && userId == request.auth.uid && isValidId(projectId) && isValidId(userId) && exists(/databases/$(database)/documents/projects/$(projectId));
+      allow delete: if isSignedIn() && isEmailVerified() && userId == request.auth.uid && isValidId(projectId) && isValidId(userId);
+    }
+
+    // 3. Posts
+    match /posts/{postId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isEmailVerified() && isValidId(postId) && isValidPost(incoming()) && incoming().createdAt == request.time;
+      allow update: if isSignedIn() && isEmailVerified() && isValidId(postId) && (
+        // Action A: Edit Post (Only Author)
+        (incoming().authorId == request.auth.uid && isValidPost(incoming()) && incoming().createdAt == existing().createdAt && incoming().likesCount == existing().likesCount) ||
+        // Action B: Atomically Like or Unlike Post (Checked via existsAfter)
+        (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount']) && (
+          (incoming().likesCount == existing().likesCount + 1 && existsAfter(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))) ||
+          (incoming().likesCount == existing().likesCount - 1 && !existsAfter(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid)))
+        ))
+      );
+      allow delete: if isSignedIn() && isEmailVerified() && isValidId(postId) && existing().authorId == request.auth.uid;
+    }
+
+    // 3.1 Post Likes (Subcollection)
+    match /posts/{postId}/likes/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isEmailVerified() && userId == request.auth.uid && isValidId(postId) && isValidId(userId) && exists(/databases/$(database)/documents/posts/$(postId));
+      allow delete: if isSignedIn() && isEmailVerified() && userId == request.auth.uid && isValidId(postId) && isValidId(userId);
+    }
+
+    // 4. Chats (Conversations)
+    match /chats/{chatId} {
+      allow read: if isSignedIn() && request.auth.uid in resource.data.participants;
+      allow create: if isSignedIn() && isEmailVerified() && isValidId(chatId) && isValidChat(incoming()) && incoming().lastMessageAt == request.time;
+      allow update: if isSignedIn() && isEmailVerified() && request.auth.uid in existing().participants && isValidChat(incoming()) && incoming().lastMessageAt == request.time && incoming().participants == existing().participants;
+      allow delete: if false;
+    }
+
+    // 4.1 Messages (Subcollection of Chat with Master Gate)
+    match /chats/{chatId}/messages/{messageId} {
+      allow read: if isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+      allow create: if isSignedIn() && isEmailVerified() && isValidId(messageId) && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants && isValidMessage(incoming()) && incoming().createdAt == request.time;
+      allow update, delete: if false; // Messages cannot be edited or deleted once broadcasted
+    }
+
+    // 5. Connections (Networking)
+    match /connections/{connectionId} {
+      allow read: if isSignedIn() && request.auth.uid in resource.data.userIds;
+      allow create: if isSignedIn() && isEmailVerified() && isValidId(connectionId) && isValidConnection(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time && incoming().senderId == request.auth.uid && incoming().status == 'pending';
+      allow update: if isSignedIn() && isEmailVerified() && request.auth.uid in existing().userIds && isValidConnection(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && (
+        // Receiver accepts the request
+        (existing().status == 'pending' && incoming().status == 'connected' && request.auth.uid == existing().receiverId && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+      );
+      allow delete: if isSignedIn() && isEmailVerified() && request.auth.uid in existing().userIds;
+    }
+
+  }
+}
